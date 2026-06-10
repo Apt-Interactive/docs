@@ -1,0 +1,62 @@
+---
+title: "ADR Index"
+description: "Map of all Architecture Decision Records across the portal's domain documents."
+---
+
+ADRs are numbered **per domain document**, not globally. Two series exist today:
+
+- **Agreements & Billing** — ADR-1 through ADR-15 (with one addendum). Migrated from the Notion "Native Agreements & Contract Builder — Architecture" doc on 2026-06-10; ADR-13 and ADR-15 were ratified in working sessions after that doc was last updated.
+- **MCP Server** — ADR-1 through ADR-9. Migrated from the Notion "Apt Portal MCP Server — Architecture" doc on 2026-06-10.
+
+<Note>
+  **ADR-14 (Agreements series) is unaccounted for.** The series jumps from ADR-13 (Quote → Agreement conversion) to ADR-15 (billDateTime verbatim). Either 14 was skipped or the decision was never written down. If it surfaces, add it here.
+</Note>
+
+## Agreements & Billing series
+
+| ADR | Decision | Status |
+| --- | --- | --- |
+| [ADR-1](/adrs/agreements-billing#adr-1-invoice-push-cadence) | Invoice push cadence | Revised by ADR-9/ADR-12 |
+| [ADR-2](/adrs/agreements-billing#adr-2-customer--site-source-of-truth--portal) | Customer \+ Site source of truth = Portal | Active |
+| [ADR-3](/adrs/agreements-billing#adr-3-bundle-expansion-at-push) | Bundle expansion at push | Active |
+| [ADR-4](/adrs/agreements-billing#adr-4-no-so-contract-import) | No SO contract import | Active |
+| [ADR-5](/adrs/agreements-billing#adr-5-change-log-model) | GitHub-style change log with visibility flags | Active |
+| [ADR-6](/adrs/agreements-billing#adr-6-proration-model) | Forward-only, one-shot proration | Active |
+| [ADR-7](/adrs/agreements-billing#adr-7-no-exit-proration) | No exit proration | Active |
+| [ADR-8](/adrs/agreements-billing#adr-8-one-agreement-per-client) | One Agreement per client | Active |
+| [ADR-9](/adrs/agreements-billing#adr-9-apt-time--utc-6-fixed) | Apt Time = UTC-6 fixed, no DST | Active |
+| [ADR-10](/adrs/agreements-billing#adr-10-cadence-model) | Extensible cadence model | Active |
+| [ADR-11](/adrs/agreements-billing#adr-11-month-ratio-pricing-transforms) | Month-ratio pricing transforms | Active |
+| [ADR-12](/adrs/agreements-billing#adr-12-daily-push-job-behavior) | Daily push job behavior (\+ due-on-receipt addendum) | Active |
+| [ADR-13](/adrs/agreements-billing#adr-13-quote--agreement-conversion) | Quote → Agreement conversion | Active |
+| ADR-14 | _Unaccounted for_ | Unknown |
+| [ADR-15](/adrs/agreements-billing#adr-15-superops-stores-billdatetime-verbatim) | SuperOps stores billDateTime verbatim | Active |
+
+## MCP Server series
+
+| ADR | Decision | Status |
+| --- | --- | --- |
+| [ADR-1](/adrs/mcp-server#adr-1-thin-data-access-layer) | Thin data access layer | Active |
+| [ADR-2](/adrs/mcp-server#adr-2-dual-entry-point-tool-registration) | Dual-entry-point tool registration | Gated for retirement by APT-446 |
+| [ADR-3](/adrs/mcp-server#adr-3-auth) | OAuth 2.1 primary, Bearer fallback | Active |
+| [ADR-4](/adrs/mcp-server#adr-4-tool-descriptions-are-ai-consumable) | AI-consumable tool descriptions | Active |
+| [ADR-5](/adrs/mcp-server#adr-5-cursor-based-pagination) | Cursor-based pagination, opaque tokens | Active |
+| [ADR-6](/adrs/mcp-server#adr-6-response-shape) | Compact summaries vs full detail | Active |
+| [ADR-7](/adrs/mcp-server#adr-7-content-rendering) | Plain text rendering, signature dedup | Active |
+| [ADR-8](/adrs/mcp-server#adr-8-authorship-safety-for-write-tools) | Authorship safety for write tools | Active |
+| [ADR-9](/adrs/mcp-server#adr-9-no-file-or-attachment-uploads--yet) | No attachment uploads (deferred to v2.5) | Deferred |
+
+## Writing a new ADR
+
+Append to the relevant series page using this shape:
+
+```md
+### ADR-N: Short decision title
+
+**Date:** YYYY-MM-DD
+**Status:** Active | Superseded by ADR-M | Deferred
+
+Context, decision, and consequences. Link the Linear issue that drove it.
+```
+
+Decisions are append-only. Never rewrite a ratified ADR — supersede it.

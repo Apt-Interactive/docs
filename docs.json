@@ -1,8 +1,8 @@
 {
   "$schema": "https://mintlify.com/docs.json",
   "theme": "almond",
-  "name": "Product Guide",
-  "description": "Step-by-step guides for every product—platform setup, analytics, and integrations in one place.",
+  "name": "Apt Internal Docs",
+  "description": "Internal technical documentation for Apt Interactive techs and devs. Not client-facing.",
   "colors": {
     "primary": "#166E3F",
     "light": "#26BD6C",
@@ -19,59 +19,38 @@
     "options": ["copy", "view", "assistant", "mcp", "add-mcp"]
   },
   "navigation": {
-    "global": {
-      "anchors": [
-        {
-          "anchor": "Home",
-          "icon": "house",
-          "href": "/"
-        },
-        {
-          "anchor": "Changelog",
-          "icon": "scroll-text",
-          "href": "https://www.mintlify.com/docs/changelog"
-        },
-        {
-          "anchor": "Help",
-          "icon": "life-buoy",
-          "href": "https://www.mintlify.com/docs/contact-support"
-        }
-      ]
-    },
     "directory": "card",
-    "groups": [
+    "pages": [
+      "index",
       {
-        "group": "Platform",
+        "group": "Architecture",
         "icon": "layers",
-        "expanded": true,
         "pages": [
-          "platform/quickstart",
-          "platform/key-concepts",
-          "platform/configuration/settings",
-          "platform/configuration/user-management",
-          "platform/administration/roles-permissions"
+          "architecture/portal-overview",
+          "architecture/superops-integration"
         ]
       },
       {
-        "group": "Analytics",
-        "icon": "chart-bar",
-        "expanded": true,
+        "group": "ADRs",
+        "icon": "scale-balanced",
         "pages": [
-          "analytics/quickstart",
-          "analytics/connect-data",
-          "analytics/dashboards/create-dashboard",
-          "analytics/reports/scheduled-reports"
+          "adrs/index",
+          "adrs/agreements-billing",
+          "adrs/mcp-server"
         ]
       },
       {
-        "group": "Integrations",
-        "icon": "plug",
-        "expanded": true,
+        "group": "MCP Server",
+        "icon": "bot",
         "pages": [
-          "integrations/quickstart",
-          "integrations/authentication",
-          "integrations/connectors/crm",
-          "integrations/webhooks/configure"
+          "mcp/overview"
+        ]
+      },
+      {
+        "group": "Runbooks",
+        "icon": "book-open",
+        "pages": [
+          "runbooks/index"
         ]
       }
     ]

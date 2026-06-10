@@ -1,0 +1,156 @@
+---
+title: "Agreements & Billing ADRs"
+description: "Decision record for the portal-native Agreement model that replaces SuperOps as source of truth for recurring services and billing."
+---
+
+Migrated from Notion on 2026-06-10. Source epic: [APT-372](https://linear.app/aptinteractive/issue/APT-372) (admin/data layer) and [APT-357](https://linear.app/aptinteractive/issue/APT-357) (client-facing viewer).
+
+## Context
+
+The SuperOps contract model was the primary bottleneck preventing a clear, transparent customer view of upcoming billing. SO's data model, API, and UI for contracts are all insufficient. Invoicing, sales tax, QBO sync, and AP/Mercury workflows in SO remain solid. The core reframe: we don't reinvent invoicing — we reinvent the thing that _produces_ invoices. The portal owns Agreements; SO is a thin invoice execution layer.
+
+### ADR-1: Invoice push cadence
+
+**Status:** Revised by ADR-9 and ADR-12
+
+- Cron fires **06:01 UTC every day** (not just the 1st of the month — see ADR-8)
+- Each daily run iterates Services where today (in Apt Time) matches the Service's `next_bill_date`
+- Push reuses the existing pattern: validate PIM → push PIM deltas if needed → push invoice → retry on failure
+- Custom (non-PIM) items push as `parts` line with custom description, identical to the quote→invoice flow
+
+### ADR-2: Customer \+ Site source of truth = Portal
+
+- Portal creates clients and sites, pushes to SO via API
+- Pre-flight on invoice push: if site missing in SO, create site, retry invoice
+- Same self-healing pattern as PIM sync
+
+### ADR-3: Bundle expansion at push
+
+- Bundles push as a single line item to SO
+- Components surface in the SO line description and in the portal agreement view
+- Customer's invoice PDF stays clean; transparency lives in the portal
+
+### ADR-4: No SO contract import
+
+- Existing SO contracts deprovision and cut over to native Agreements one client at a time
+- SO contract API is insufficient for clean import
+- Cutover is a manual operational task per client, not a migration script
+
+### ADR-5: Change log model
+
+GitHub-style diff history with visibility flags.
+
+- Every modification produces a timestamped change log entry
+- Entries show additions (\+), removals (-), expirations, cancellations, modifications
+- Customer-visible diff view is a core transparency feature, not just an internal audit log
+- Three visibility values per entry:
+  - `customer_visible` (default) — appears in customer-facing diff view
+  - `internal_only` — caught before customer impact, hidden from customer
+  - `billing_error` — transparent acknowledgment of an error that may have leaked, shown to customer with clear marker
+
+### ADR-6: Proration model
+
+Forward-only, two-field, one-shot proration line.
+
+- `bill_on_date` (required) — start of the regular billing cycle for the Service
+- `effective_from` (optional) — actual service start, used to generate proration
+- When `effective_from` precedes `bill_on_date`, the next push generates a one-shot proration line: same Service name, description includes proration period (e.g. "May 15 – May 31, 2026"), unit price = regular price × (proration days / period days), quantity unchanged
+- After successful push, the proration line is consumed and never regenerates
+
+### ADR-7: No exit proration
+
+- `end_date` on a Service means "do not generate after this date." Period.
+- No proration on exit, no credits, no refunds — MSA handles offboarding fees outside this system
+- License drops set `end_date` = last day of current period
+- Mid-cycle cancellation behavior is operational, not in scope for the data model
+
+### ADR-8: One Agreement per client
+
+The Agreement is the recurring commercial relationship — exactly one per client. Services within it can have any cadence, metric, dates, or pricing model.
+
+**Implications:**
+
+- DB enforces `UNIQUE` constraint on `agreements.client_account_id`
+- `agreements.term_type` removed — cadence lives on Services via `billing_frequency`
+- `agreements.next_bill_date` removed — each Service has its own `next_bill_date`
+- A `canceled` or `expired` Agreement can be revived to `active`. No terminal states.
+- Push job iterates Services (not Agreements), groups by client, generates one SO invoice per client per push day
+
+### ADR-9: Apt Time = UTC-6 fixed
+
+All billing infrastructure runs on **Apt Time**, a fixed UTC-6 offset. No DST. No CST/CDT switching, year-round, globally.
+
+**Cron:** `06:01 UTC daily` = 12:01 AM Apt Time.
+
+**Customer-perceived alignment for current clients:** Nebraska summer (CDT) sees generation at 1:01 AM, winter (CST) at 12:01 AM; Eastern US summer at 2:01 AM, winter at 1:01 AM — all same calendar day. West Coast summer (PDT, UTC-7) would see 11:01 PM the previous day; acceptable today, revisit per-client timezone preference at West Coast / international volume.
+
+**Implementation:** Apt Time helpers centralized in `src/lib/apt-time.js`. All date math in billing logic uses these helpers — no ad-hoc local-time computations.
+
+### ADR-10: Cadence model
+
+Services support three built-in cadences via `billing_frequency`:
+
+- **`monthly`** — recurs on the same day each month; `bill_on_date` anchors the cycle
+- **`quarterly`** — recurs on US fiscal quarter starts (Jan 1, Apr 1, Jul 1, Oct 1); `bill_on_date` MUST be one of those four dates; app-layer validator enforces
+- **`annual`** — recurs on the same date each year; `bill_on_date` anchors
+
+Future complex cadences (e.g. "3rd Tuesday of each month") come via a separate cadence rule mechanism if needed. The `billing_frequency` column has no enum CHECK constraint, so adding values is a documentation change, not a migration.
+
+**Proration period\_days reference:** monthly = 30, quarterly = 90, annual = 365.
+
+### ADR-11: Month-ratio pricing transforms
+
+**Date:** 2026-05-06 (revises ADR-10 transformation math)
+
+Monthly↔annual transforms use an **integer 12× ratio** rather than the 365/30 day-ratio. $8/user/month → $96.00/user/year (was \$97.34 under day-ratio).
+
+**Why:** customers expect "$8/month costs $96/year," not \$97.34. Day-ratio is mathematically more precise but looks like a rounding error. Day-ratio still applies for daily, weekly, and other non-month-based transformations. See `src/lib/pricing-transform.js` (`PERIOD_MONTHS` constant).
+
+### ADR-12: Daily push job behavior
+
+**Date:** 2026-05-06 (consolidates ADR-1 \+ push job decisions)
+
+- **Cron fires at 06:01 UTC daily** = 12:01 AM Apt Time. Single daily job, no separate monthly/annual paths.
+- **Per-(client, site) invoice grouping.** A multi-site client gets one invoice per site on push day — protects tax jurisdiction accuracy.
+- **Idempotency at agreement-day granularity.** `UNIQUE (agreement_id, push_date_apt) WHERE manual_override = FALSE`. Running the cron twice on the same Apt Time day is a no-op.
+- **Failed pushes auto-retry next day** by NOT advancing `next_bill_date` on failure. No separate retry queue.
+- **\$0 invoices** auto-PAID by SO; treated as success.
+- **Clean-month line description.** Monthly periods exactly matching a calendar month render as `Name (Mon YYYY)` (e.g. "1Password (Jul 2026)"); partial months show full ranges. See `src/lib/invoice-line-description.js` (`isCleanCalendarMonth`).
+
+#### ADR-12 addendum: Due-on-receipt resolves SuperOps DRAFT edit-block
+
+**Date:** 2026-05-06 · **Status:** Confirmed
+
+Invoices created with `dueDate = invoiceDate + 30` (Net 30) could not be edited in the SO UI even in DRAFT — SO appears to apply a "due in the future implies committed payment terms" lock. **Decision:** push job sets `dueDate = invoiceDate` (due-on-receipt) for every invoice. Net 30 default removed from `src/jobs/push-invoices.js`. Verified via invoice #2540 — fully editable, month-ratio pricing and clean-month descriptions rendered correctly.
+
+**Forward implication:** if a future Agreement needs deferred payment terms, model it at the Agreement level and apply at push time — never as a global default.
+
+### ADR-13: Quote → Agreement conversion
+
+**Status:** Active. Built under [APT-378](https://linear.app/aptinteractive/issue/APT-378).
+
+When a Quote is approved/signed, recurring line items convert into Services on the client's Agreement.
+
+- **Trigger:** Quote moves to approved or signed status
+- **PIM-referenced recurring items** become Services, using the transformation engine ([APT-401](https://linear.app/aptinteractive/issue/APT-401)) to compute `unit_price` for the Service's frequency
+- **One-time items** do not route here — they continue through quote→one-time-invoice or the Projects module
+- A `customer_visible` `agreement_changes` entry is generated per Service added
+- **One Agreement per client (ADR-8):** append to the existing Agreement, or create one if none exists — never a second
+
+**Soft-fail-and-promote for custom items.** Recurring custom (non-PIM) items do not hard-fail the conversion. The admin UI shows a toast listing them, with a per-item "Promote to PIM" action (streamlined creation form pre-filled from the line) and a skip option (leave on Quote → push as one-time). Strategic goal: gradual PIM completeness — hard-failing creates workarounds that fragment pricing data.
+
+**Edge cases:**
+
+- Duplicate of an existing active Service → prompt admin: replace, supersede with `end_date`, or add quantity
+- Missing site → prompt for site selection, or use the Quote line's `portal_site_id` if specified (this is why recurring quote lines carry `portal_site_id`)
+- Quote with only custom items → do not auto-create an empty Agreement; run the soft-fail flow first
+
+### ADR-14
+
+**Status:** Unaccounted for. The series jumps from 13 to 15 — either skipped or never written down. If the decision surfaces, document it here.
+
+### ADR-15: SuperOps stores billDateTime verbatim
+
+**Status:** Active. Established during the APT-462/APT-464 session via a seven-test time introspection.
+
+SO stores `billDateTime` exactly as sent, with **no server-side timezone conversion**. **Decision:** the portal sends wall-clock time with no UTC conversion. Time display in SO remains offset from what is sent — accepted as good-enough at current team size.

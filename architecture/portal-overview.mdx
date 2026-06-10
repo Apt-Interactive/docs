@@ -1,0 +1,61 @@
+---
+title: "Portal Overview"
+description: "Stack, frontend patterns, and naming conventions for the Apt Interactive Omni Portal."
+---
+
+The Apt Interactive Omni Portal is the canonical hub for Apt's client, product, quoting, agreement, and billing data. SuperOps remains the downstream PSA and invoice execution layer; the portal is the source of truth for what clients are buying and when.
+
+## Stack
+
+| Layer | Technology |
+| --- | --- |
+| Frontend | Next.js single-page app (hosted on Replit) |
+| Styling | Tailwind CSS \+ daisyUI |
+| ORM / DB | Drizzle ORM on Neon Postgres |
+| Auth | Stytch B2B |
+| PSA / invoicing | SuperOps (downstream) |
+| Other integrations | Shopify, DocuSeal, Resend, Chatwoot, QBO, Mercury, HubSpot, Univer Sheets |
+
+## Frontend pattern: SPA navigation
+
+The portal frontend is a **single-page app**. Admin views are not standalone Next.js pages with their own routes — they are components rendered conditionally via the main `page.js` switch, with navigation handled by an `onNavigate` prop pattern.
+
+### Required pattern for new admin views
+
+- Accept an `onNavigate` prop (e.g. `onNavigate={(view) => ...}`)
+- Use `onNavigate('view-name')` for any in-app navigation between views
+- Wire the new view into the central switch in `page.js`
+- Add the entry to the sidebar navigation
+
+### Anti-pattern — do NOT use
+
+- `router.push('/admin/agreements')` or any other Next.js `router.push()` call for in-app navigation
+- Standalone pages at routes like `/admin/agreements/[id]` that bypass the SPA shell
+
+<Warning>
+  The SPA pattern keeps state, auth context, and sidebar consistent across views. Standalone routes break the consistent shell and require duplicating layout/auth logic. This was discovered the hard way during the APT-376 / APT-377 build session — views built as standalone routed pages had to be retrofitted afterward. Every new admin UI prompt should call this out explicitly.
+</Warning>
+
+The one exception: the MCP OAuth consent screen (`/mcp/oauth/authorize`) is a standalone route, because it is an OAuth landing page reached from outside the app shell.
+
+## Naming convention: Agreements domain
+
+| Term | Definition | Replaces |
+| --- | --- | --- |
+| **Agreement** | The top-level commercial relationship for a client. Contains commercial terms, dates, status, and version history. References the legal MSA separately. | SO "Contract," "Subscription" (ambiguous) |
+| **Service** | A single billable unit inside an Agreement, scoped to a Site. Always recurring. | SO "Service Item," "Bundle Item," "Recurring Item" |
+| **Service Component** | An element within a bundled Service. Display and transparency only. Never billed independently, never pushed to SO as its own line. | (no SO equivalent) |
+
+The MSA is a separate legal artifact. An Agreement references its governing MSA but is not the MSA itself.
+
+**Agreements are recurring by definition.** One-time work routes through Quotes → Invoices, or the Projects module's sign-off flow. There is no one-time Service type.
+
+## Core reframe
+
+We don't need to reinvent invoicing — we need to reinvent the thing that _produces_ invoices. The portal owns Agreements; SuperOps becomes a thin invoice execution layer. Everything downstream of invoice creation (invoice send, sales tax, QBO sync, AP/Mercury) stays in SO and works fine — the problem was always the input.
+
+## Related
+
+- [Agreements & Billing ADRs](/adrs/agreements-billing)
+- [SuperOps Integration](/architecture/superops-integration)
+- Linear epics: [APT-372](https://linear.app/aptinteractive/issue/APT-372) (Native Agreements), [APT-357](https://linear.app/aptinteractive/issue/APT-357) (Agreement Viewer), [APT-404](https://linear.app/aptinteractive/issue/APT-404) (MCP v2)

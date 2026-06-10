@@ -1,0 +1,95 @@
+---
+title: "MCP Server ADRs"
+description: "Decision record for the Apt Portal MCP server — the bridge between AI clients and the portal API surface."
+---
+
+Migrated from Notion on 2026-06-10. Source epic: [APT-404](https://linear.app/aptinteractive/issue/APT-404) (MCP v2). Doc version at migration: 1.9.0.
+
+## Context
+
+The MCP server exposes Apt's clients, products, quotes, sites, tickets, and financial models as tools AI agents can call directly. It wraps existing portal REST routes — never the underlying systems (SuperOps, PIM, distributor catalogs). Live endpoint: `https://portal.aptinteractive.io/mcp` (Streamable HTTP) and `/mcp/sse` (legacy SSE).
+
+### ADR-1: Thin data access layer
+
+MCP tools wrap existing portal REST routes. They contain no business logic and never call SuperOps GraphQL, PIM databases, or distributor APIs directly. If a tool needs a capability the portal doesn't expose, add a portal route — don't bypass the portal from inside the MCP server.
+
+**Why:** business logic in the MCP layer is invisible to the rest of the codebase, and bugs surface only through AI workflows — the worst possible debug surface. Logic in the portal benefits both human users and AI agents simultaneously.
+
+### ADR-2: Dual-entry-point tool registration
+
+**Status:** Active — gated for retirement by [APT-446](https://linear.app/aptinteractive/issue/APT-446)
+
+Two tool-registration files must stay in sync:
+
+- `apt-mcp-server/src/index.ts` — compiled TypeScript module; source of truth for tool definitions, schemas, handlers
+- `scripts/mcp-server.js` — the live MCP endpoint every client connects through; must register every tool in **both** the Streamable HTTP block **and** the SSE block
+
+**Required pattern for a new tool module:**
+
+1. Create `apt-mcp-server/src/tools/<name>.ts` with a `register<Name>Tools(server, apiClient)` export
+2. Import and call it in `apt-mcp-server/src/index.ts`
+3. Import and call it in `scripts/mcp-server.js` in BOTH transport blocks
+4. Bump the version string in `scripts/mcp-server.js`
+
+<Warning>
+  **Failure mode:** a tool registered only in `index.ts` compiles cleanly, deploys cleanly, and is completely invisible to every MCP client. Hit twice — [APT-407](https://linear.app/aptinteractive/issue/APT-407) and [APT-408](https://linear.app/aptinteractive/issue/APT-408) — each costing a review-diagnose-fix-redeploy cycle.
+</Warning>
+
+**Path to retirement:** APT-446 adds a CI integration test that boots `scripts/mcp-server.js`, lists tools, and asserts parity with `index.ts`. Unifying the two entry points would retire this ADR entirely.
+
+### ADR-3: Auth
+
+**Status:** Active. Implemented in [APT-405](https://linear.app/aptinteractive/issue/APT-405); identity threading hardened in [APT-469](https://linear.app/aptinteractive/issue/APT-469).
+
+Three auth paths converge on the same user/permission model:
+
+- **OAuth 2.1 with Dynamic Client Registration (RFC 7591)** — primary path for browser-based clients. PKCE, no client secrets. Standard `/.well-known/oauth-authorization-server` metadata and `/mcp/oauth/{register, authorize, token, revoke}` endpoints via the MCP SDK's `mcpAuthRouter`.
+- **`Authorization: Bearer apt_key_...`** — fallback for Claude Desktop, CLI tools, curl
+- **`?key=apt_key_...`** — legacy SSE compatibility for clients that don't carry headers
+
+**Identity model:** OAuth tokens capture the `user_id` of the Stytch member who consented (stored on `mcp_oauth_tokens`), enabling per-user revocation and audit trails. Following [APT-469](https://linear.app/aptinteractive/issue/APT-469), the verified OAuth user ID is threaded to downstream calls via an HMAC-signed header so RBAC is enforced per-user — the original synthetic-admin forwarding (which bypassed RBAC) was a critical bug, now fixed.
+
+**Transport requirement:** every 401 from `/mcp` includes `WWW-Authenticate: Bearer resource_metadata=\"<URL>\"` pointing to `/.well-known/oauth-protected-resource/mcp`, enabling browser-based clients to discover the auth server without manual configuration.
+
+### ADR-4: Tool descriptions are AI-consumable
+
+Tool descriptions are written for the AI consumer, not for a developer reading source. Short, action-oriented, with parameter semantics and known limitations called out honestly (e.g. `search_tickets`: "subject \+ display\_id only — does NOT search ticket body").
+
+**Why:** AI agents reading inflated descriptions attempt patterns the tools don't support and silently fail. Honest descriptions let the agent route around limitations or ask for help.
+
+### ADR-5: Cursor-based pagination
+
+All list-style tools use opaque cursor strings, never offsets or page numbers. Consumers round-trip cursors untouched; the format is an internal detail that can change freely.
+
+**Why:** offsets break under concurrent inserts (constant on ticket lists). Opaque cursors let the implementation choose and later swap the right strategy.
+
+### ADR-6: Response shape
+
+Two shapes per major entity: **compact summary** (list/search tools — minimal fields for disambiguation) and **full detail** (`get_*` tools). Tool descriptions tell the AI when a follow-up `get_*` is needed.
+
+**Why:** every byte costs context window. Browsing 100 tickets at full detail would blow the context; the deliberate fetch keeps the reasoning trace clear.
+
+### ADR-7: Content rendering
+
+**Status:** Active. Implemented in [APT-445](https://linear.app/aptinteractive/issue/APT-445).
+
+Ticket conversation content renders as plain text, never raw HTML. Server-side pipeline: tag-to-newline conversion (attribute-tolerant `<br>` regex: `/<br\b[^>]*>/gi`), entity decoding, whitespace normalization. Per-author **signature deduplication** (first occurrence inline, rest stripped, canonical signature in `conversation.signatures`). **Body dedup:** when the first conversation entry matches the body (same author, within 60s of creation), the standalone `body` field is omitted.
+
+**Result:** typical multi-message email-origin ticket dropped from ~6.5KB raw HTML to ~1KB plain text — 85% reduction, zero loss of meaning.
+
+### ADR-8: Authorship safety for write tools
+
+**Status:** Active. Implemented in [APT-408](https://linear.app/aptinteractive/issue/APT-408).
+
+Safety conventions are encoded at the schema level, not just in descriptions:
+
+- **Public notes are forbidden from MCP entirely.** `add_ticket_note` is private-only, no visibility parameter. Staff practice: write notes assuming they may leak.
+- **Public replies use the dictation-pass model.** `add_ticket_reply` requires `dictation_source` (the technician's raw words); `body` is the lightly cleaned version. The AI must not add technical content the technician did not articulate. The portal — not the AI — prepends the italicized dictation tagline, guaranteeing position and formatting.
+- **Time entries cap at 12 hours.** `add_time_entry` accepts 1–720 minutes; over that returns a structured error redirecting to `add_time_entry_with_approval` (1–1440 min), which also posts a private note tagging Jacob for review.
+- **Custom field population is opt-in only.** Never inferred from ticket content or category patterns.
+
+### ADR-9: No file or attachment uploads — yet
+
+**Status:** Deferred to MCP v2.5 (sibling issue under [APT-404](https://linear.app/aptinteractive/issue/APT-404)).
+
+Attachments are read-only via MCP today. Deferred (not declined) to keep APT-408 focused — the "attach these site photos to ticket 14523" workflow is a real productivity unlock and is next after v2 closes. When uploads land, there will not be content-scanning warnings in tool descriptions: Apt operates under BAAs with trained, situationally-aware techs, and tool-tip warnings get ignored over time anyway.

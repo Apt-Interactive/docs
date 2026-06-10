@@ -1,0 +1,28 @@
+---
+title: "Runbooks"
+description: "Operational procedures for Apt techs. Grows over time."
+---
+
+Step-by-step operational procedures for recurring tasks. This section starts empty by design — add a runbook whenever a procedure gets explained twice.
+
+## Runbook format
+
+```md
+---
+title: "Verb the thing"
+description: "One-line summary of when to use this."
+---
+
+## When to use
+## Prerequisites
+## Steps (exact commands, exact clicks)
+## Troubleshooting
+## Escalation
+```
+
+## Candidates to write first
+
+- Per-client cutover: SO contract → native Agreement ([APT-386](https://linear.app/aptinteractive/issue/APT-386))
+- Investigating a failed invoice push (`invoice_pushes` audit trail)
+- Promoting a custom quote line to PIM (ADR-13 soft-fail flow)
+- Regenerating SuperOps API introspection docs (`scripts/so-introspect.mjs`)

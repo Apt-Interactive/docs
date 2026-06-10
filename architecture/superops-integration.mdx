@@ -1,0 +1,54 @@
+---
+title: "SuperOps Integration"
+description: "SuperOps API write-path findings, critical implementation requirements, and known limitations."
+---
+
+Live introspection completed 2026-05-05 against the apt subdomain ([APT-373](https://linear.app/aptinteractive/issue/APT-373)). Full deliverable lives at `docs/superops-api-introspection.md` in the Apt Portal repo, with regeneration scripts at `scripts/so-introspect.mjs` (read-only) and `scripts/so-test-mutations.mjs` (write tests with cleanup).
+
+## Confirmed working write-path mutations
+
+| Operation | Mutation | Required input |
+| --- | --- | --- |
+| Create client | `createClientV2` | `name` (unique), `hqSite` (inline) |
+| Update client | `updateClient` | `accountId` |
+| Soft-delete client | `softDeleteClients` | `[accountId]` |
+| Create site | `createClientSite` | `name`, `working24x7`, `timezoneCode`, `client: { accountId }` |
+| Update site | `updateClientSite` | `id` |
+| Delete site | `deleteClientSites` | `[id]` (rate-limited — serialize bulk ops) |
+| Create invoice | `createInvoice` | `client: { accountId }`, `statusEnum`, `invoiceDate`, `addItems[]` |
+| Update / void invoice | `updateInvoice` | `invoiceId`, `statusEnum: \"VOID\"` to void |
+| Create catalog item | `createServiceCatalogItem` | PRODUCT type only — SERVICE/BUNDLE return Internal Server Error |
+| Update catalog item | `updateServiceCatalogItem` | Standard patch |
+| Update contract end date | `updateClientContract` | Works for both usage and recurring contracts |
+
+## Critical implementation requirements
+
+<Warning>
+  **BigInt IDs.** SO IDs are 15–18 digit integers exceeding `Number.MAX_SAFE_INTEGER`. Always store and pass as **strings**. Use `parseBigIntSafeJSON` in `src/lib/superops.js` for deserialization.
+</Warning>
+
+- **Invoice line item field names.** Per `CreateInvoiceItemInput`: `serviceItem: { itemId }` (not flat `itemId`), `unitPrice` (not `price`), `quantity` and `unitPrice` as strings, `billedDate` as YYYY-MM-DD, optional `details` for free-form description.
+- **\$0 invoices auto-PAID.** SO transitions any zero-total invoice from DRAFT directly to PAID. The push job treats this as success.
+- **Client name uniqueness.** Server-side unique validation on `createClientV2`. Surface `unique_validation_failed` from `extensions.clientError[0].code` gracefully.
+
+## Confirmed limitations (not blockers)
+
+- **Cannot create recurring contracts via API.** `createClientContract` only supports usage-based. Our architecture bypasses SO contracts entirely — we push invoices directly. Existing SO recurring contracts can still be wound down via `updateClientContract` (set `endDate`).
+- **Catalog item creation limited to PRODUCT.** SERVICE and BUNDLE types return Internal Server Error. PIM lives in the portal; SO catalog items are only needed as invoice line item references.
+- **`addInvoiceItem` does not exist** in the SO schema. Dead code tracked in [APT-388](https://linear.app/aptinteractive/issue/APT-388). Always include all line items in the initial `createInvoice` call.
+
+## Error response shapes
+
+| Class | Signature |
+| --- | --- |
+| ValidationError (NonNull field missing) | `extensions.classification = \"ValidationError\"` |
+| Business logic errors | `extensions.clientError[0].code` — known codes: `unique_validation_failed`, `rate_limit_exceeded`, `forbidden` |
+| Schema mismatch | `Validation error of type FieldUndefined` and `UnknownType` |
+
+## Time handling
+
+SO stores `billDateTime` **verbatim** with no server-side timezone conversion. The portal sends wall-clock time with no UTC conversion. See [ADR-15](/adrs/agreements-billing#adr-15-superops-stores-billdatetime-verbatim).
+
+## Test client
+
+Feed The Day Nutrition (`accountId: 32314794360459264`). All mutation tests created and cleaned up artifacts.

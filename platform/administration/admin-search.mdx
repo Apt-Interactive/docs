@@ -1,0 +1,138 @@
+---
+title: Admin global search
+description: Search across team contacts, clients, tickets, products, and billing records from the ⌘K command palette.
+---
+
+The admin global search bar (⌘K) is the fastest way to jump to any record in the portal. It indexes team contacts, clients, tickets, products, quotes, invoices, and purchase orders, and exposes scope filters and inline create actions so techs can pivot without leaving the keyboard.
+
+Use it when you need to:
+
+- Find a team contact and click straight through to their tickets.
+- Pull up a client, ticket, product, quote, invoice, or PO by name, number, or contact.
+- Start a new quote, ticket, or product without navigating away from your current view.
+
+## Opening the palette
+
+Press <kbd>⌘</kbd> <kbd>K</kbd> (macOS) or <kbd>Ctrl</kbd> <kbd>K</kbd> (Windows/Linux) anywhere in the admin app, or click the search bar in the top nav. The palette opens with recent results until you start typing. Press <kbd>Esc</kbd> to dismiss.
+
+Queries must be at least two characters before results are fetched.
+
+## Scopes
+
+Search runs across seven scopes. By default every scope is queried in parallel, but you can narrow results in two ways.
+
+| Scope | Indexed fields |
+|-------|----------------|
+| `team` | Name, first name, last name, email, and the primary/secondary contacts on each client. |
+| `clients` | Client name and email domains. |
+| `tickets` | Subject, display ID, and requester name/email. |
+| `products` | Name, manufacturer SKU, GTIN, and description. |
+| `quotes` | Quote number, title, and client name. |
+| `invoices` | Display ID and client name. |
+| `purchase_orders` | PO number, supplier, and client name. |
+
+### Scope pills
+
+The pills below the input — **All**, **Clients**, **Team**, **Tickets**, **Products**, **Billing** — filter results to a single scope. **Billing** combines quotes, invoices, and purchase orders.
+
+### Inline scope prefixes
+
+Prefix a query with a scope name and a colon to scope from the keyboard:
+
+```text
+client:acme
+team:jordan
+ticket:48211
+product:lenovo
+quote:Q-1042
+invoice:INV-9931
+po:PO-5520
+billing:acme
+```
+
+Aliases like `clients:`, `tickets:`, `pos:`, and `bill:` are also accepted. An inline prefix overrides the active scope pill for that query.
+
+## Team contacts as first-class hits
+
+Team contacts are now indexed alongside records. Each hit shows the person's name, email, phone, and the client they're attached to, with a click-through that opens the admin tickets view filtered to that requester.
+
+Team results are ranked to surface the person you most likely want:
+
+- **Home/personal/residence clients** are demoted so business contacts surface first.
+- **Higher ticket counts** boost ranking — frequent requesters appear above one-off contacts.
+- **Name prefix matches** beat substring matches.
+
+Email and phone are copyable directly from the result row.
+
+## Inline autocomplete
+
+As you type, the palette suggests a single high-confidence completion based on recent searches and the top-ranked team match. Press <kbd>Tab</kbd> or <kbd>→</kbd> to accept the suggestion and rerun the search.
+
+## Create actions
+
+When the query is empty, the palette shows quick-create actions at the top:
+
+- **New quote** — opens the admin quotes view.
+- **New ticket** — opens the admin tickets view.
+- **New product** — opens the admin products view in create mode.
+
+Use <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>Q</kbd> / <kbd>T</kbd> / <kbd>P</kbd> as shortcuts when the palette is open with no query.
+
+## API reference
+
+The palette is backed by `GET /api/admin/search`. The endpoint requires an authenticated admin session.
+
+### Query parameters
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `q` | string | Search query. Must be at least two characters; shorter queries return an empty result set. |
+| `limit` | integer | Maximum results per scope. Defaults to `5`, clamped to `1`–`10`. |
+| `types` | string | Comma-separated scope list. Defaults to all scopes. Unknown values are ignored. Valid values: `team`, `clients`, `tickets`, `products`, `quotes`, `invoices`, `purchase_orders`. |
+
+### Example request
+
+```bash
+curl -G https://portal.aptinteractive.io/api/admin/search \
+  --data-urlencode "q=acme" \
+  --data-urlencode "limit=5" \
+  --data-urlencode "types=clients,tickets" \
+  -H "Cookie: $ADMIN_SESSION"
+```
+
+### Response shape
+
+```json
+{
+  "results": {
+    "team": [
+      {
+        "type": "team",
+        "id": "user-123-client-456",
+        "userId": "user-123",
+        "title": "Jordan Rivera",
+        "subtitle": "jordan@acme.com · 555-0142 · Acme Corp",
+        "email": "jordan@acme.com",
+        "phone": "555-0142",
+        "clientName": "Acme Corp",
+        "clientAccountId": "client-456",
+        "ticketCount": 12,
+        "requestorNavigate": {
+          "view": "admin-tickets",
+          "options": { "initialRequesterId": "user-123" }
+        }
+      }
+    ],
+    "clients": [],
+    "tickets": [],
+    "products": [],
+    "quotes": [],
+    "invoices": [],
+    "purchase_orders": []
+  },
+  "suggestions": ["Jordan Rivera"],
+  "total": 1
+}
+```
+
+Each result includes a `navigate` (or `requestorNavigate` for team hits) descriptor the client uses to deep-link into the right admin view. `suggestions` contains at most one inline autocomplete candidate.
